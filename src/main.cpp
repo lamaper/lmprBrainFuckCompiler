@@ -1,0 +1,92 @@
+#include <iostream>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "frontend.h"
+#include "optimizer.h"
+#include "backend_pe.h"
+
+void printHelp(const char* progName) {
+    std::cout << "lamaper's Brainfuck Native Compiler (for Windows x86)\n"
+              << "Usage: " << progName << " <source.bf> [options]\n\n"
+              << "Options:\n"
+              << "  -o <file>    Specify output executable name (default: a.exe)\n"
+              << "  -O2          Enable instruction folding and loop optimizations\n"
+              << "  -h, --help   Show this help message\n";
+}
+
+int main(int argc, char* argv[]) {
+    if (argc < 2) {
+        printHelp(argv[0]);
+        return 1;
+    }
+
+    std::string inputFile = "";
+    std::string outputFile = "default.exe";
+    bool enableOptimization = false;
+
+    for (int i = 1; i < argc; ++i) {
+        std::string arg = argv[i];
+
+        if (arg == "-h" || arg == "--help") {
+            printHelp(argv[0]);
+            return 0;
+        } else if (arg == "-o") {
+            if (i + 1 < argc) {
+                outputFile = argv[++i];
+            } else {
+                std::cerr << "Error: '-o' option requires an output filename." << std::endl;
+                return 1;
+            }
+        } else if (arg == "-O2") {
+            enableOptimization = true;
+        } else if (inputFile.empty() && arg[0] != '-') {
+            // 第一个不是以 '-' 开头的参数，我们认为是输入文件
+            inputFile = arg;
+        } else {
+            std::cerr << "Error: Unknown argument '" << arg << "'" << std::endl;
+            return 1;
+        }
+    }
+
+    if (inputFile.empty()) {
+        std::cerr << "Error: No input source file specified." << std::endl;
+        return 1;
+    }
+
+    std::ifstream fs(inputFile);
+    if (!fs.is_open()) {
+        std::cerr << "Error: Could not open source file '" << inputFile << "'" << std::endl;
+        return 1;
+    }
+
+    std::stringstream buffer;
+    buffer << fs.rdbuf();
+    std::string sourceCode = buffer.str();
+    fs.close();
+
+    try {
+        std::cout << "[1/3] Parsing file: " << inputFile << " ..." << std::endl;
+        auto ir = Frontend::parse(sourceCode);
+
+        if (enableOptimization) {
+            std::cout << "[2/3] Applying -O2 optimizations..." << std::endl;
+            ir = Optimizer::optimize(ir);
+        } else {
+            std::cout << "[2/3] Skipping optimizations (Use -O2 to enable)..." << std::endl;
+        }
+
+        std::cout << "[3/3] Generating native Windows Executable..." << std::endl;
+        BackendPE::generateExe(ir, outputFile);
+
+        std::cout << "\n>>> SUCCESS! Compiled to: " << outputFile << " <<<" << std::endl;
+
+    } catch (const std::exception& e) {
+        std::cerr << "\n[FATAL ERROR] Compilation failed:\n" << e.what() << std::endl;
+        return 1;
+    }
+
+    return 0;
+}
