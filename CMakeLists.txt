@@ -16,7 +16,9 @@ add_executable(bfc ${SOURCES}
         src/optimizer.h
         src/optimizer.cpp
         src/backend_pe.cpp
-        src/backend_pe.h)
+        src/backend_pe.h
+        src/backend_peb.cpp
+        src/backend_peb.h)
 
 if(MSVC)
     target_compile_options(bfc PRIVATE /W4)

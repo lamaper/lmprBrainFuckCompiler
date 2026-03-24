@@ -78,11 +78,11 @@ void BackendPE::generateExe(const std::vector<Instruction> &ir, const std::strin
         switch (inst.type) {
             case OpType::Add:
                 if (inst.argument > 0) {
-                    code.push_back(0x83);
+                    code.push_back(0x80);
                     code.push_back(0x07); // add byte ptr [edi], val
                     code.push_back(static_cast<uint8_t>(inst.argument));
                 } else {
-                    code.push_back(0x83);
+                    code.push_back(0x80);
                     code.push_back(0x2F); // sub byte ptr [edi], val
                     code.push_back(static_cast<uint8_t>(-inst.argument));
                 }
@@ -102,6 +102,15 @@ void BackendPE::generateExe(const std::vector<Instruction> &ir, const std::strin
                 code.push_back(0xC6);
                 code.push_back(0x07);
                 code.push_back(0x00); // mov byte ptr [edi], 0
+                break;
+            case OpType::Input:
+                // call dword ptr [0x401004]  (调用 getchar)
+                code.push_back(0xFF);
+                code.push_back(0x15);
+                add32(0x00401004);
+                // mov byte ptr [edi], al     (把读取到的字符写回内存格子)
+                code.push_back(0x88);
+                code.push_back(0x07);
                 break;
             case OpType::Output:
                 // movsx eax, byte ptr [edi]  (将当前内存格子的值读入 eax)

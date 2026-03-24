@@ -6,13 +6,14 @@
 
 #include "frontend.h"
 #include "optimizer.h"
-#include "backend_pe.h"
+#include "backend_peb.h"
+#include "interpreter.h"
 
 void printHelp(const char* progName) {
     std::cout << "lamaper's Brainfuck Native Compiler (for Windows x86)\n"
               << "Usage: " << progName << " <source.bf> [options]\n\n"
               << "Options:\n"
-              << "  -o <file>    Specify output executable name (default: a.exe)\n"
+              << "  -o <file>    Specify output executable name (default: default.exe)\n"
               << "  -O2          Enable instruction folding and loop optimizations\n"
               << "  -h, --help   Show this help message\n";
 }
@@ -79,7 +80,7 @@ int main(int argc, char* argv[]) {
         }
 
         std::cout << "[3/3] Generating native Windows Executable..." << std::endl;
-        BackendPE::generateExe(ir, outputFile);
+        BackendPEB::generateExe(ir, outputFile);
 
         std::cout << "\n>>> SUCCESS! Compiled to: " << outputFile << " <<<" << std::endl;
 
