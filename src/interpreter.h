@@ -2,8 +2,6 @@
 // Created by lamaper on 2026/3/23.
 //
 
-#include <iostream>
-#include <vector>
-#include "frontend.h"
+#define TRUE 1
 
-void execute(const std::vector<Instruction>&);
+void BFshell(size_t size);

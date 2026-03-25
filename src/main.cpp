@@ -7,15 +7,18 @@
 #include "frontend.h"
 #include "optimizer.h"
 #include "backend_peb.h"
+#include "exceptions.h"
 #include "interpreter.h"
 
 void printHelp(const char* progName) {
     std::cout << "lamaper's Brainfuck Native Compiler (for Windows x86)\n"
               << "Usage: " << progName << " <source.bf> [options]\n\n"
               << "Options:\n"
-              << "  -o <file>    Specify output executable name (default: default.exe)\n"
-              << "  -O2          Enable instruction folding and loop optimizations\n"
-              << "  -h, --help   Show this help message\n";
+              << "  -o <file>     Specify output executable name (default: default.exe)\n"
+              << "  -O2           Enable instruction folding and loop optimizations\n"
+              << "  -c, --config  Choose the way to compile: PE or PEB, use -c=pe or --config=peb\n"
+              << "  -s, --shell   Run a BrainFuck Shell\n"
+              << "  -h, --help    Show this help message\n";
 }
 
 int main(int argc, char* argv[]) {
@@ -34,6 +37,9 @@ int main(int argc, char* argv[]) {
         if (arg == "-h" || arg == "--help") {
             printHelp(argv[0]);
             return 0;
+        } else if (arg == "-s" || arg == "--shell") {
+            BFshell(30000);
+            return 0;
         } else if (arg == "-o") {
             if (i + 1 < argc) {
                 outputFile = argv[++i];
@@ -44,22 +50,24 @@ int main(int argc, char* argv[]) {
         } else if (arg == "-O2") {
             enableOptimization = true;
         } else if (inputFile.empty() && arg[0] != '-') {
-            // 第一个不是以 '-' 开头的参数，我们认为是输入文件
             inputFile = arg;
         } else {
             std::cerr << "Error: Unknown argument '" << arg << "'" << std::endl;
             return 1;
         }
+
     }
 
     if (inputFile.empty()) {
-        std::cerr << "Error: No input source file specified." << std::endl;
+        // std::cerr << "Error: No input source file specified." << std::endl;
+        throw FileError(inputFile, "No input source file specified.");
         return 1;
     }
 
     std::ifstream fs(inputFile);
     if (!fs.is_open()) {
-        std::cerr << "Error: Could not open source file '" << inputFile << "'" << std::endl;
+        // std::cerr << "Error: Could not open source file '" << inputFile << "'" << std::endl;
+        throw FileError(inputFile, "Could not open source file");
         return 1;
     }
 
@@ -84,8 +92,25 @@ int main(int argc, char* argv[]) {
 
         std::cout << "\n>>> SUCCESS! Compiled to: " << outputFile << " <<<" << std::endl;
 
+    } catch (const SyntaxError& e) {
+        std::cerr << "\n[COMPILATION FAILED] Syntax Error" << std::endl;
+        std::cerr << "  --> File: " << inputFile << std::endl;
+        std::cerr << "  --> Location: Line " << e.getLine() << ", Column " << e.getCol() << std::endl;
+        std::cerr << "  --> Details: " << e.what() << std::endl;
+        return 1;
+
+    } catch (const FileError& e) {
+        std::cerr << "\n[COMPILATION FAILED] File Error" << std::endl;
+        std::cerr << "  --> " << e.what() << std::endl;
+        return 1;
+
+    } catch (const BFCException& e) {
+        std::cerr << "\n[COMPILATION FAILED] Inside Error" << std::endl;
+        std::cerr << "  --> " << e.what() << std::endl;
+        return 1;
+
     } catch (const std::exception& e) {
-        std::cerr << "\n[FATAL ERROR] Compilation failed:\n" << e.what() << std::endl;
+        std::cerr << "\n[FATAL ERROR] Unknown Error: " << e.what() << std::endl;
         return 1;
     }
 
