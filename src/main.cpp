@@ -1,14 +1,48 @@
 #include <iostream>
+#include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
 
+#include "backend_pe.h"
 #include "frontend.h"
 #include "optimizer.h"
 #include "backend_peb.h"
 #include "exceptions.h"
 #include "interpreter.h"
+
+enum class CompileMode {
+    PE,
+    PEB
+};
+
+std::string normalizeModeName(std::string mode) {
+    std::transform(mode.begin(), mode.end(), mode.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+    return mode;
+}
+
+bool parseCompileMode(const std::string& rawMode, CompileMode& compileMode) {
+    const std::string mode = normalizeModeName(rawMode);
+    if (mode == "pe") {
+        compileMode = CompileMode::PE;
+        return true;
+    }
+
+    if (mode == "peb") {
+        compileMode = CompileMode::PEB;
+        return true;
+    }
+
+    return false;
+}
+
+const char* compileModeName(CompileMode compileMode) {
+    return compileMode == CompileMode::PE ? "PE" : "PEB";
+}
 
 void printHelp(const char* progName) {
     std::cout << "lamaper's Brainfuck Native Compiler (for Windows x86)\n"
@@ -16,7 +50,8 @@ void printHelp(const char* progName) {
               << "Options:\n"
               << "  -o <file>     Specify output executable name (default: default.exe)\n"
               << "  -O2           Enable instruction folding and loop optimizations\n"
-              << "  -c, --config  Choose the way to compile: PE or PEB, use -c=pe or --config=peb\n"
+              << "  -c <mode>     Choose compile mode: pe or peb (default: peb)\n"
+              << "  --config <mode> Also accepts -c=pe, --config=peb\n"
               << "  -s, --shell   Run a BrainFuck Shell\n"
               << "  -h, --help    Show this help message\n";
 }
@@ -30,6 +65,7 @@ int main(int argc, char* argv[]) {
     std::string inputFile = "";
     std::string outputFile = "default.exe";
     bool enableOptimization = false;
+    CompileMode compileMode = CompileMode::PEB;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -49,6 +85,29 @@ int main(int argc, char* argv[]) {
             }
         } else if (arg == "-O2") {
             enableOptimization = true;
+        } else if (arg == "-c" || arg == "--config") {
+            if (i + 1 >= argc) {
+                std::cerr << "Error: '" << arg << "' option requires a mode: pe or peb." << std::endl;
+                return 1;
+            }
+
+            if (!parseCompileMode(argv[++i], compileMode)) {
+                std::cerr << "Error: Unsupported compile mode '" << argv[i] << "'. Use 'pe' or 'peb'." << std::endl;
+                return 1;
+            }
+        } else if (arg.rfind("-c=", 0) == 0 || arg.rfind("--config=", 0) == 0) {
+            const size_t separator = arg.find('=');
+            const std::string modeValue = separator == std::string::npos ? "" : arg.substr(separator + 1);
+
+            if (modeValue.empty()) {
+                std::cerr << "Error: '" << arg << "' option requires a mode: pe or peb." << std::endl;
+                return 1;
+            }
+
+            if (!parseCompileMode(modeValue, compileMode)) {
+                std::cerr << "Error: Unsupported compile mode '" << modeValue << "'. Use 'pe' or 'peb'." << std::endl;
+                return 1;
+            }
         } else if (inputFile.empty() && arg[0] != '-') {
             inputFile = arg;
         } else {
@@ -87,8 +146,12 @@ int main(int argc, char* argv[]) {
             std::cout << "[2/3] Skipping optimizations (Use -O2 to enable)..." << std::endl;
         }
 
-        std::cout << "[3/3] Generating native Windows Executable..." << std::endl;
-        BackendPEB::generateExe(ir, outputFile);
+        std::cout << "[3/3] Generating native Windows Executable (" << compileModeName(compileMode) << ")..." << std::endl;
+        if (compileMode == CompileMode::PE) {
+            BackendPE::generateExe(ir, outputFile);
+        } else {
+            BackendPEB::generateExe(ir, outputFile);
+        }
 
         std::cout << "\n>>> SUCCESS! Compiled to: " << outputFile << " <<<" << std::endl;
 
