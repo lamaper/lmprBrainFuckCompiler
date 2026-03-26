@@ -181,13 +181,13 @@ void BackendPE::generateExe(const std::vector<Instruction> &ir, const std::strin
         exeFile.insert(exeFile.end(), p, p + size);
     };
 
-    // 1. DOS 头
+    // DOS 头
     IMAGE_DOS_HEADER dosHeader = {0};
     dosHeader.e_magic = IMAGE_DOS_SIGNATURE;
     dosHeader.e_lfanew = sizeof(IMAGE_DOS_HEADER);
     writeData(&dosHeader, sizeof(IMAGE_DOS_HEADER));
 
-    // 2. NT 头
+    // NT 头
     IMAGE_NT_HEADERS32 ntHeaders = {0};
     ntHeaders.Signature = IMAGE_NT_SIGNATURE;
     ntHeaders.FileHeader.Machine = IMAGE_FILE_MACHINE_I386;
@@ -210,7 +210,7 @@ void BackendPE::generateExe(const std::vector<Instruction> &ir, const std::strin
     ntHeaders.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].Size = 40;
     writeData(&ntHeaders, sizeof(IMAGE_NT_HEADERS32));
 
-    // .text)
+    // .text
     IMAGE_SECTION_HEADER section = {0};
     memcpy(section.Name, ".text", 5);
     section.VirtualAddress = 0x1000;
@@ -220,13 +220,12 @@ void BackendPE::generateExe(const std::vector<Instruction> &ir, const std::strin
     section.Characteristics = IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE;
     writeData(&section, sizeof(IMAGE_SECTION_HEADER));
 
-    // 4. 将整个文件头用 0 填充对齐到 0x200 (512字节)
+    // 将整个文件头用 0 填充对齐到 0x200 (512字节)
     while (exeFile.size() < 0x200) exeFile.push_back(0);
 
-    // 5. 拼入我们准备好的核心代码数组
+    // 拼入我们准备好的核心代码数组
     exeFile.insert(exeFile.end(), code.begin(), code.end());
 
-    // 6. 【修复 4：解决报错的终极杀器】！
     // 物理文件尾部补 0 对齐！如果代码不足 512 字节，必须用 0 填满，不能缺斤少两！
     while (exeFile.size() < 0x200 + section.SizeOfRawData) {
         exeFile.push_back(0);

@@ -3,6 +3,7 @@
 //
 
 #include "backend_peb.h"
+#include "shellcode_prologue.h"
 
 #include <fstream>
 #include <stack>
@@ -21,46 +22,7 @@ void BackendPEB::generateExe(const std::vector<Instruction>& ir, const std::stri
         code[offset+2] = (v >> 16) & 0xFF; code[offset+3] = (v >> 24) & 0xFF;
     };
 
-    const uint8_t shellcode_prologue[] = {
-        0x89, 0x25, 0xFC, 0x1F, 0x40, 0x00, // mov dword ptr ds:[0x401FFC], esp
-        // [阶段 1] 找到 kernel32.dll 基址 (存入 EBX)
-        0x31, 0xC0, 0x64, 0x8B, 0x40, 0x30, 0x8B, 0x40, 0x0C, 0x8B, 0x70, 0x14,
-        0xAD, 0x96, 0xAD, 0x8B, 0x58, 0x10,
-
-        // [阶段 2] 动态解析出 GetProcAddress
-        0x8B, 0x43, 0x3C, 0x01, 0xD8, 0x8B, 0x40, 0x78, 0x01, 0xD8, 0x89, 0xC5,
-        0x8B, 0x4D, 0x18, 0x8B, 0x55, 0x20, 0x01, 0xDA, 0x49, 0x8B, 0x34, 0x8A,
-        0x01, 0xDE, 0x31, 0xFF, 0xFC, 0x31, 0xC0, 0xAC, 0x3C, 0x00, 0x74, 0x07,
-        0xC1, 0xCF, 0x0D, 0x01, 0xC7, 0xEB, 0xF2, 0x81, 0xFF, 0xAA, 0xFC, 0x0D,
-        0x7C, 0x75, 0xE1, 0x8B, 0x55, 0x24, 0x01, 0xDA, 0x66, 0x8B, 0x0C, 0x4A,
-        0x8B, 0x55, 0x1C, 0x01, 0xDA, 0x8B, 0x04, 0x8A, 0x01, 0xD8, 0x89, 0xC5,
-
-        // Call-Pop 内联字符串获取原生 API
-        0xEB, 0x19,                               // jmp short str_gsh
-        0x53,                                     // ret_gsh: push ebx (kernel32)
-        0xFF, 0xD5,                               // call ebp (GetProcAddress)
-        0x89, 0xC6,                               // mov esi, eax (ESI = GetStdHandle)
-        0xEB, 0x24,                               // jmp short str_wf
-        0x53,                                     // ret_wf: push ebx
-        0xFF, 0xD5,                               // call ebp
-        0x89, 0xC5,                               // mov ebp, eax (EBP = WriteFile)
-
-        // 初始化控制台句柄与内存环境
-        0x6A, 0xF5,                               // push -11 (STD_OUTPUT_HANDLE)
-        0xFF, 0xD6,                               // call esi (调用 GetStdHandle)
-        0x89, 0xC6,                               // mov esi, eax (把输出句柄存在 ESI 备用)
-        0xBF, 0x00, 0x20, 0x40, 0x00,             // mov edi, 0x402000 (初始化 BF 内存指针)
-        0xEB, 0x22,                               // jmp short bf_start (跳过字符串，去执行你的机器码)
-
-        // 内联字符串数据
-        0xE8, 0xE2, 0xFF, 0xFF, 0xFF,             // call ret_gsh
-        'G', 'e', 't', 'S', 't', 'd', 'H', 'a', 'n', 'd', 'l', 'e', 0x00,
-        0xE8, 0xD7, 0xFF, 0xFF, 0xFF,             // call ret_wf
-        'W', 'r', 'i', 't', 'e', 'F', 'i', 'l', 'e', 0x00,
-        0xCC                                      // not_found 容错断点
-    };
-
-    code.insert(code.end(), shellcode_prologue, shellcode_prologue + sizeof(shellcode_prologue));
+    code.insert(code.end(), kPebShellcodePrologue, kPebShellcodePrologue + kPebShellcodePrologueSize);
 
     std::stack<size_t> jumpStack;
 
@@ -94,56 +56,67 @@ void BackendPEB::generateExe(const std::vector<Instruction>& ir, const std::stri
                 code.push_back(0x00); // mov byte ptr [edi], 0
                 break;
             case OpType::Output:
-                // 汇编原意: WriteFile(hOut(ESI), Buffer(EDI), 1, dummy_esp, NULL)
-                code.push_back(0x6A); code.push_back(0x00); // push 0 (在栈上分配 4 字节的 dummy 变量用来接返回值)
-                code.push_back(0x89); code.push_back(0xE0); // mov eax, esp (让 eax 指向这 4 个字节)
-                code.push_back(0x6A); code.push_back(0x00); // push 0 (lpOverlapped = NULL)
-                code.push_back(0x50);                           // push eax (lpNumberOfBytesWritten)
-                code.push_back(0x6A); code.push_back(0x01); // push 1 (nNumberOfBytesToWrite = 1)
-                code.push_back(0x57);                           // push edi (lpBuffer，指向我们的格子)
-                code.push_back(0x56);                           // push esi (hFile，我们在前面存好的输出句柄)
-                code.push_back(0xFF); code.push_back(0xD5); // call ebp (调用 WriteFile！)
-                code.push_back(0x58);                           // pop eax (清理前面分配的 4 字节，保持栈平衡)
+                code.push_back(0x6A); code.push_back(0x00); // push 0         ; bytesWritten 临时槽
+                code.push_back(0x89); code.push_back(0xE0); // mov eax, esp   ; eax = &bytesWritten
+                code.push_back(0x6A); code.push_back(0x00); // push 0         ; lpOverlapped = NULL
+                code.push_back(0x50);                       // push eax       ; lpNumberOfBytesWritten
+                code.push_back(0x6A); code.push_back(0x01); // push 1         ; nNumberOfBytesToWrite = 1
+                code.push_back(0x57);                       // push edi       ; lpBuffer = 当前 cell
+                code.push_back(0x56);                       // push esi       ; hFile = stdout HANDLE
+                code.push_back(0xFF); code.push_back(0xD5); // call ebp       ; WriteFile(...)
+                code.push_back(0x58);                       // pop eax        ; 回收临时槽
+                break;
+            case OpType::Input:
+                code.push_back(0x6A); code.push_back(0x00); // push 0         ; bytesRead 临时槽
+                code.push_back(0x89); code.push_back(0xE0); // mov eax, esp   ; eax = &bytesRead
+                code.push_back(0x6A); code.push_back(0x00); // push 0         ; lpOverlapped = NULL
+                code.push_back(0x50);                       // push eax       ; lpNumberOfBytesRead
+                code.push_back(0x6A); code.push_back(0x01); // push 1         ; nNumberOfBytesToRead = 1
+                code.push_back(0x57);                       // push edi       ; lpBuffer = 当前 cell
+                code.push_back(0xFF); code.push_back(0x35); // push [0x401FF8]; hFile = stdin HANDLE
+                add32(0x00401FF8);
+                code.push_back(0xFF); code.push_back(0xD3); // call ebx       ; ReadFile(...)
+                code.push_back(0x85); code.push_back(0xC0); // test eax, eax  ; 调用是否成功
+                code.push_back(0x74); code.push_back(0x06); // jz zero_cell   ; 失败则写 0
+                code.push_back(0x83); code.push_back(0x3C); // cmp [esp], 1   ; 是否真的读到 1 字节
+                code.push_back(0x24); code.push_back(0x01);
+                code.push_back(0x74); code.push_back(0x03); // je keep_input  ; 读到就保留输入值
+                code.push_back(0xC6); code.push_back(0x07); // mov [edi], 0   ; 否则当前 cell 置 0
+                code.push_back(0x00);
+                code.push_back(0x58);                       // pop eax        ; 回收临时槽
                 break;
             case OpType::LoopStart:
-                // cmp byte ptr [edi], 0
                 code.push_back(0x80);
                 code.push_back(0x3F);
-                code.push_back(0x00);
-                // jz <占位符>
+                code.push_back(0x00);                       // cmp byte ptr [edi], 0
                 code.push_back(0x0F);
                 code.push_back(0x84);
                 jumpStack.push(code.size());
-                add32(0); // 填入 4 字节的 0 占位
+                add32(0);                                   // jz forward，占位后回填
                 break;
             case OpType::LoopEnd: {
                 size_t offsetPos = jumpStack.top();
                 jumpStack.pop();
-                // cmp byte ptr [edi], 0
                 code.push_back(0x80);
                 code.push_back(0x3F);
-                code.push_back(0x00);
-                // jnz <占位符>
+                code.push_back(0x00);                       // cmp byte ptr [edi], 0
                 code.push_back(0x0F);
                 code.push_back(0x85);
                 size_t currentOffsetPos = code.size();
-                add32(0); // 填入 4 字节的 0 占位
+                add32(0);                                   // jnz backward，占位后回填
 
-                // ★ 机器码跳转核心算法：目标指令地址 - 当前指令下一条的地址
                 int backJump = static_cast<int>(offsetPos + 4) - static_cast<int>(currentOffsetPos + 4);
                 int forwardJump = static_cast<int>(currentOffsetPos + 4) - static_cast<int>(offsetPos + 4);
 
-                // 时光倒流打补丁！
                 patch32(offsetPos, forwardJump);
                 patch32(currentOffsetPos, backJump);
                 break;
             }
-            default: break; // 忽略 Input 等未实现指令
+            default:
+                break;
         }
     }
 
-    // code.push_back(0xEB);
-    // code.push_back(0xFE);
     const uint8_t shellcode_epilogue[] = {
         0x8B, 0x25, 0xFC, 0x1F, 0x40, 0x00, // mov esp, dword ptr ds:[0x401FFC]
         0x31, 0xC0,                         // xor eax, eax (退出码设为 0)
@@ -151,7 +124,6 @@ void BackendPEB::generateExe(const std::vector<Instruction>& ir, const std::stri
     };
     code.insert(code.end(), shellcode_epilogue, shellcode_epilogue + sizeof(shellcode_epilogue));
 
-    // 封装PE头
     std::vector<uint8_t> exeFile;
     auto writeData = [&](const void* ptr, size_t size) {
         const uint8_t* p = static_cast<const uint8_t*>(ptr);
@@ -170,7 +142,7 @@ void BackendPEB::generateExe(const std::vector<Instruction>& ir, const std::stri
     ntHeaders.FileHeader.SizeOfOptionalHeader = sizeof(IMAGE_OPTIONAL_HEADER32);
     ntHeaders.FileHeader.Characteristics = IMAGE_FILE_EXECUTABLE_IMAGE | IMAGE_FILE_32BIT_MACHINE;
     ntHeaders.OptionalHeader.Magic = IMAGE_NT_OPTIONAL_HDR32_MAGIC;
-    ntHeaders.OptionalHeader.AddressOfEntryPoint = 0x1000;  // 直接从 0x1000 执行！
+    ntHeaders.OptionalHeader.AddressOfEntryPoint = 0x1000;
     ntHeaders.OptionalHeader.ImageBase = 0x400000;
     ntHeaders.OptionalHeader.SectionAlignment = 0x1000;
     ntHeaders.OptionalHeader.FileAlignment = 0x200;

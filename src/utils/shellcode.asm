@@ -1,111 +1,108 @@
 [BITS 32]
 global _start
 
+STD_INPUT_HANDLE  equ -10
+STD_OUTPUT_HANDLE equ -11
+BF_TAPE_BASE      equ 0x402000
+BF_STDOUT_SLOT    equ 0x401FF4
+BF_STDIN_SLOT     equ 0x401FF8
+BF_SAVED_ESP_SLOT equ 0x401FFC
+
 _start:
-    ; =========================================================
-    ; 阶段 1：寻找 kernel32.dll 基址 (存入 EBX)
-    ; =========================================================
-    xor eax, eax
-    mov eax, [fs:eax+0x30]
-    mov eax, [eax+0x0C]
-    mov esi, [eax+0x14]
-    lodsd
-    xchg eax, esi
-    lodsd
-    mov ebx, [eax+0x10]     ; EBX = kernel32 base
+    mov [BF_SAVED_ESP_SLOT], esp   ; 保存入口 ESP，退出前恢复栈顶
 
-    ; =========================================================
-    ; 阶段 2：解析 EAT 寻找 GetProcAddress (存入 EBP)
-    ; =========================================================
-    mov eax, [ebx+0x3C]
-    add eax, ebx
-    mov eax, [eax+0x78]
-    add eax, ebx
-    mov ecx, [eax+0x18]
-    mov edx, [eax+0x20]
-    add edx, ebx
-    mov ebp, eax            ; EBP 暂存导出表绝对地址
+    xor eax, eax                   ; EAX = 0
+    mov eax, [fs:eax + 0x30]       ; EAX = PEB
+    mov eax, [eax + 0x0C]          ; EAX = PEB_LDR_DATA
+    mov esi, [eax + 0x14]          ; ESI = InMemoryOrderModuleList
+    lodsd                          ; 跳到下一个 LDR_DATA_TABLE_ENTRY
+    xchg eax, esi                  ; 交换，准备继续沿链表前进
+    lodsd                          ; 再走一步，定位 kernel32 项
+    mov ebx, [eax + 0x10]          ; EBX = kernel32.dll 基址
 
-name_loop:
-    dec ecx
-    jl not_found            ; 找不到就跳到最后报错
-    mov esi, [edx+ecx*4]
-    add esi, ebx
-    xor edi, edi
-    cld
+    mov eax, [ebx + 0x3C]          ; EAX = DOS.e_lfanew
+    add eax, ebx                   ; EAX = NT Headers
+    mov eax, [eax + 0x78]          ; EAX = Export Directory RVA
+    add eax, ebx                   ; EAX = Export Directory VA
+    mov ebp, eax                   ; EBP = Export Directory VA
+    mov ecx, [eax + 0x18]          ; ECX = 导出函数数量
+    mov edx, [eax + 0x20]          ; EDX = AddressOfNames RVA
+    add edx, ebx                   ; EDX = AddressOfNames VA
+
+find_name_loop:
+    dec ecx                        ; 倒序扫描导出名称表
+    jl not_found                   ; 没找到就断到 not_found
+    mov esi, [edx + ecx * 4]       ; ESI = 当前导出名 RVA
+    add esi, ebx                   ; ESI = 当前导出名 VA
+    xor edi, edi                   ; EDI = 当前字符串哈希值
+    cld                            ; 让 lodsb 递增 ESI
 
 hash_loop:
-    xor eax, eax
-    lodsb
-    cmp al, 0
-    jz check_hash
-    ror edi, 13
-    add edi, eax
-    jmp hash_loop
+    xor eax, eax                   ; 清空 EAX，准备吃一个字符
+    lodsb                          ; AL = *ESI++
+    test al, al                    ; 是否读到 '\0'
+    jz compare_hash                ; 是就进入哈希比对
+    ror edi, 13                    ; ROR13 滚动哈希
+    add edi, eax                   ; 把当前字符并入哈希
+    jmp hash_loop                  ; 继续处理下一个字符
 
-check_hash:
-    cmp edi, 0x7c0dfcaa     ; GetProcAddress 的 ROR13 哈希
-    jnz name_loop
+compare_hash:
+    cmp edi, 0x7C0DFCAA            ; ROR13("GetProcAddress")
+    jne find_name_loop             ; 不是目标，继续扫描
 
-    ; 找到目标！提取绝对地址
-    mov edx, [ebp+0x24]
-    add edx, ebx
-    mov cx, [edx+ecx*2]
-    mov edx, [ebp+0x1C]
-    add edx, ebx
-    mov eax, [edx+ecx*4]
-    add eax, ebx
-    mov ebp, eax            ; EBP = GetProcAddress 内存地址！
+    mov edx, [ebp + 0x24]          ; EDX = AddressOfNameOrdinals RVA
+    add edx, ebx                   ; EDX = AddressOfNameOrdinals VA
+    mov cx, [edx + ecx * 2]        ; CX = 当前名字对应的 ordinal
+    mov edx, [ebp + 0x1C]          ; EDX = AddressOfFunctions RVA
+    add edx, ebx                   ; EDX = AddressOfFunctions VA
+    mov eax, [edx + ecx * 4]       ; EAX = GetProcAddress RVA
+    add eax, ebx                   ; EAX = GetProcAddress VA
+    mov ebp, eax                   ; EBP = GetProcAddress
 
-    ; =========================================================
-    ; 阶段 3：黑客魔法 - Call-Pop 获取 API (彻底告别乱码)
-    ; =========================================================
+    jmp short str_gsh              ; 跳到内联字符串区
+ret_gsh:
+    push ebx                       ; 参数 1: kernel32 基址
+    call ebp                       ; GetProcAddress(kernel32, "GetStdHandle")
+    mov esi, eax                   ; ESI = GetStdHandle
+    jmp short str_wf               ; 继续取 "WriteFile"
 
-get_loadlibrary:
-    jmp short str_ll
-ret_ll:
-    ; 此时栈顶自动压入了 "LoadLibraryA\0" 的内存地址！
-    push ebx                ; 参数1: kernel32 基址
-    call ebp                ; GetProcAddress(kernel32, "LoadLibraryA")
-    mov esi, eax            ; ESI = LoadLibraryA 内存地址！
+ret_wf:
+    push ebx                       ; 参数 1: kernel32 基址
+    call ebp                       ; GetProcAddress(kernel32, "WriteFile")
+    mov edi, eax                   ; EDI = WriteFile
+    jmp short str_rf               ; 继续取 "ReadFile"
 
-get_msvcrt:
-    jmp short str_msvcrt
-ret_msvcrt:
-    ; 此时栈顶自动压入了 "msvcrt.dll\0" 的内存地址！
-    call esi                ; LoadLibraryA("msvcrt.dll")
-    mov edi, eax            ; EDI = msvcrt.dll 基址！
+ret_rf:
+    push ebx                       ; 参数 1: kernel32 基址
+    call ebp                       ; GetProcAddress(kernel32, "ReadFile")
+    mov ebx, eax                   ; EBX = ReadFile
 
-get_putchar:
-    jmp short str_putchar
-ret_putchar:
-    ; 此时栈顶自动压入了 "putchar\0" 的内存地址！
-    push edi                ; 参数1: msvcrt 基址
-    call ebp                ; GetProcAddress(msvcrt, "putchar")
-    mov ebp, eax            ; EBP = putchar 内存地址！！！(完成交接)
+    push byte STD_OUTPUT_HANDLE    ; 参数 1: STD_OUTPUT_HANDLE
+    call esi                       ; GetStdHandle(STD_OUTPUT_HANDLE)
+    mov [BF_STDOUT_SLOT], eax      ; 保存 stdout HANDLE
 
-    ; =========================================================
-    ; 阶段 4：初始化环境并平滑过渡到 BF 机器码
-    ; =========================================================
-    mov edi, 0x402000       ; 把 EDI 恢复为 BF 内存指针
-    jmp short bf_start      ; 跳过后面的字符串数据，去执行 C++ 追加的机器码！
+    push byte STD_INPUT_HANDLE     ; 参数 1: STD_INPUT_HANDLE
+    call esi                       ; GetStdHandle(STD_INPUT_HANDLE)
+    mov [BF_STDIN_SLOT], eax       ; 保存 stdin HANDLE
 
-    ; --- 数据存储区 (巧妙利用 call 压栈) ---
-str_ll:
-    call ret_ll             ; call 会把下一行数据的地址压入栈，并跳回 ret_ll
-    db 'LoadLibraryA', 0
+    mov esi, [BF_STDOUT_SLOT]      ; ESI = stdout HANDLE
+    mov ebp, edi                   ; EBP = WriteFile
+    mov edi, BF_TAPE_BASE          ; EDI = BrainFuck tape 指针
+    jmp short bf_start             ; 跳入 C++ 追加的 BF 机器码
 
-str_msvcrt:
-    call ret_msvcrt
-    db 'msvcrt.dll', 0
+str_gsh:
+    call ret_gsh                   ; 压入 "GetStdHandle" 地址并回跳
+    db 'GetStdHandle', 0           ; GetProcAddress 的参数字符串
 
-str_putchar:
-    call ret_putchar
-    db 'putchar', 0
+str_wf:
+    call ret_wf                    ; 压入 "WriteFile" 地址并回跳
+    db 'WriteFile', 0              ; GetProcAddress 的参数字符串
+
+str_rf:
+    call ret_rf                    ; 压入 "ReadFile" 地址并回跳
+    db 'ReadFile', 0               ; GetProcAddress 的参数字符串
 
 not_found:
-    int 3                   ; 如果发生异常，直接断点停下，方便 x32dbg 捕获
+    int 3                          ; 调试断点，方便直接进调试器
 
 bf_start:
-    ; 这里什么都不写。
-    ; 你的 C++ 编译器追加的 BF 机器码，将完美拼接在这里！
