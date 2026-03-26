@@ -7,11 +7,9 @@
 #include <stack>
 
 std::vector<Instruction> Frontend::parse(const std::string& sourceCode) {
-
-
     std::vector<Instruction> ir;
     std::stack<size_t> loopStack;
-    std::stack<std::pair<size_t, size_t> > syncStack;
+    std::stack<std::pair<size_t, size_t>> loopPositionStack;
 
     size_t line = 1;
     size_t col = 0;
@@ -22,6 +20,9 @@ std::vector<Instruction> Frontend::parse(const std::string& sourceCode) {
             col = 0;
             continue;
         }
+
+        ++col;
+
         char c = sourceCode[i];
         switch (c) {
             case '+': ir.emplace_back(OpType::Add, 1); break;
@@ -33,25 +34,29 @@ std::vector<Instruction> Frontend::parse(const std::string& sourceCode) {
             case '[':
                 ir.emplace_back(OpType::LoopStart);
                 loopStack.push(ir.size() - 1);
-                syncStack.emplace(col, line);
+                loopPositionStack.emplace(line, col);
                 break;
-            case ']':
+            case ']': {
                 if (loopStack.empty()) {
-                    // throw CompileError("Syntax Error: Unmatched ']' at position " + std::to_string(i));
                     throw SyntaxError(line, col, "Unexpected ']' found without a matching '['.");
                 }
+
                 size_t startIdx = loopStack.top();
                 loopStack.pop();
-                syncStack.pop();
+                loopPositionStack.pop();
 
                 ir.emplace_back(OpType::LoopEnd, 1, startIdx);
                 ir[startIdx].jumpTarget = ir.size() - 1;
                 break;
+            }
+            default:
+                break;
         }
     }
+
     if (!loopStack.empty()) {
-        // throw CompileError("Syntax Error: Unmatched '['");
-        throw SyntaxError(line, col, "Unexpected ']' found with a matching '['.");
+        const auto [openLine, openCol] = loopPositionStack.top();
+        throw SyntaxError(openLine, openCol, "Unexpected '[' found without a matching ']'.");
     }
 
     return ir;
