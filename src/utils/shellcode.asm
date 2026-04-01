@@ -3,10 +3,12 @@ global _start
 
 STD_INPUT_HANDLE  equ -10
 STD_OUTPUT_HANDLE equ -11
-BF_TAPE_BASE      equ 0x402000
-BF_STDOUT_SLOT    equ 0x401FF4
-BF_STDIN_SLOT     equ 0x401FF8
-BF_SAVED_ESP_SLOT equ 0x401FFC
+BF_KERNEL32_SLOT  equ 0x407FEC
+BF_EXIT_SLOT      equ 0x407FF0
+BF_TAPE_BASE      equ 0x408000
+BF_STDOUT_SLOT    equ 0x407FF4
+BF_STDIN_SLOT     equ 0x407FF8
+BF_SAVED_ESP_SLOT equ 0x407FFC
 
 _start:
     mov [BF_SAVED_ESP_SLOT], esp   ; 保存入口 ESP，退出前恢复栈顶
@@ -19,6 +21,7 @@ _start:
     xchg eax, esi                  ; 交换，准备继续沿链表前进
     lodsd                          ; 再走一步，定位 kernel32 项
     mov ebx, [eax + 0x10]          ; EBX = kernel32.dll 基址
+    mov [BF_KERNEL32_SLOT], ebx    ; 保存 kernel32 基址，后续统一从内存取
 
     mov eax, [ebx + 0x3C]          ; EAX = DOS.e_lfanew
     add eax, ebx                   ; EAX = NT Headers
@@ -61,21 +64,28 @@ compare_hash:
 
     jmp short str_gsh              ; 跳到内联字符串区
 ret_gsh:
-    push ebx                       ; 参数 1: kernel32 基址
+    push dword [BF_KERNEL32_SLOT]  ; 参数 1: kernel32 基址
     call ebp                       ; GetProcAddress(kernel32, "GetStdHandle")
     mov esi, eax                   ; ESI = GetStdHandle
     jmp short str_wf               ; 继续取 "WriteFile"
 
 ret_wf:
-    push ebx                       ; 参数 1: kernel32 基址
+    push dword [BF_KERNEL32_SLOT]  ; 参数 1: kernel32 基址
     call ebp                       ; GetProcAddress(kernel32, "WriteFile")
     mov edi, eax                   ; EDI = WriteFile
     jmp short str_rf               ; 继续取 "ReadFile"
 
 ret_rf:
-    push ebx                       ; 参数 1: kernel32 基址
+    push dword [BF_KERNEL32_SLOT]  ; 参数 1: kernel32 基址
     call ebp                       ; GetProcAddress(kernel32, "ReadFile")
     mov ebx, eax                   ; EBX = ReadFile
+    jmp short str_ep               ; 继续取 "ExitProcess"
+
+ret_ep:
+    push dword [BF_KERNEL32_SLOT]  ; 参数 1: kernel32 基址
+    call ebp                       ; GetProcAddress(kernel32, "ExitProcess")
+    mov [BF_EXIT_SLOT], eax        ; 保存 ExitProcess
+    
 
     push byte STD_OUTPUT_HANDLE    ; 参数 1: STD_OUTPUT_HANDLE
     call esi                       ; GetStdHandle(STD_OUTPUT_HANDLE)
@@ -101,6 +111,10 @@ str_wf:
 str_rf:
     call ret_rf                    ; 压入 "ReadFile" 地址并回跳
     db 'ReadFile', 0               ; GetProcAddress 的参数字符串
+
+str_ep:
+    call ret_ep                    ; 压入 "ExitProcess" 地址并回跳
+    db 'ExitProcess', 0            ; GetProcAddress 的参数字符串
 
 not_found:
     int 3                          ; 调试断点，方便直接进调试器

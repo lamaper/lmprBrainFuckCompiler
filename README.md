@@ -18,7 +18,7 @@
   - 识别 `[-]` / `[+]` 并优化为 `SetZero`
 - 支持两种原生 Windows 后端
   - `PE`：传统导入表方案，当前已拆分为 `.text / .idata / .bss`
-  - `PEB`：运行时从 PEB 找 `kernel32`，动态解析 `GetProcAddress / GetStdHandle / WriteFile / ReadFile`
+  - `PEB`：运行时从 PEB 找 `kernel32`，动态解析 `GetProcAddress / GetStdHandle / WriteFile / ReadFile / ExitProcess`
 - 支持交互式 Brainfuck Shell
 
 
@@ -54,7 +54,20 @@
 - 再自动转成字节数组头文件注入 C++
 - 启动时从 PEB 取 `kernel32.dll`
 - 手动遍历导出表定位 `GetProcAddress`
-- 再动态解析 `GetStdHandle / WriteFile / ReadFile`
+- 再动态解析 `GetStdHandle / WriteFile / ReadFile / ExitProcess`
+- 使用单节、最小导入表的 PE 布局，不依赖 `.idata`
+- 入口先执行一个 XOR 自解密 stub，再跳入真正的 shellcode prologue
+- BF 运行时使用固定 scratch/tape 区布局
+  - `0x407FEC`：缓存 `kernel32` 基址
+  - `0x407FF0`：缓存 `ExitProcess`
+  - `0x407FF4`：缓存标准输出句柄
+  - `0x407FF8`：缓存标准输入句柄
+  - `0x407FFC`：缓存入口 `ESP`
+  - `0x408000`：Brainfuck tape 起始地址
+- 输入 / 输出基于 `ReadFile / WriteFile`
+  - 输出时每次写 1 字节
+  - 输入时每次读 1 字节；如果读取失败或没有读到 1 字节，则当前 cell 写回 `0`
+- 退出时显式调用 `ExitProcess(0)`，不依赖 `ret` 返回 CRT
 
 相关知识点：
 
@@ -63,6 +76,8 @@
 - API hashing
 - call-pop 字符串技巧
 - shellcode 风格入口逻辑
+- 自解密 stub / 简单壳
+- 固定 VA 布局与手写最小 PE
 
 ## 架构
 
@@ -82,11 +97,12 @@ Brainfuck 源码 -> Frontend(IR) -> Optimizer -> Backend(PE / PEB) -> Windows EX
 - `src/backend_pe.*`
   - 生成传统导入表风格的 PE
 - `src/backend_peb.*`
-  - 生成带 shellcode prologue 的 PEB 风格 PE
+  - 生成带 shellcode prologue、XOR 自解密 stub、固定 scratch/tape 布局的 PEB 风格 PE
 - `src/interpreter.*`
   - REPL 和解释器
 - `src/utils/shellcode.asm`
   - PEB 后端使用的汇编入口模板
+  - 负责从 PEB 找 `kernel32`、解析 API、初始化标准输入输出句柄
 - `src/utils/bin_to_header.py`
   - 把汇编产物 `.bin` 转为 C++ 头文件
 
@@ -195,6 +211,8 @@ cmake-build-release/Release/bfc.exe
 - `PE` 后端多节布局：`.text / .idata / .bss`
 - `PEB` 后端的构建时汇编注入流程
 - `PEB` 后端输入 / 输出支持
+- `PEB` 后端 XOR 自解密入口
+- `PEB` 后端稳定退出流程（`ExitProcess`）
 - REPL
 
 仍在继续完善的部分：
