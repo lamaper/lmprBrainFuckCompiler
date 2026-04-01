@@ -211,7 +211,7 @@ cmake-build-release/Release/bfc.exe
 - `PE` 后端多节布局：`.text / .idata / .bss`
 - `PEB` 后端的构建时汇编注入流程
 - `PEB` 后端输入 / 输出支持
-- `PEB` 后端 XOR 自解密入口
+- `PEB` 后端 XOR 解密入口
 - `PEB` 后端稳定退出流程（`ExitProcess`）
 - REPL
 
