@@ -3,6 +3,7 @@ project(BrainfuckCompiler VERSION 1.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+option(BFC_BUILD_TENLINE_COMPETITION "Build bf-compiler.exe for the ten-line code competition" ON)
 
 file(GLOB SOURCES "src/*.cpp")
 
@@ -41,7 +42,8 @@ add_custom_target(generate_peb_shellcode DEPENDS
         "${PEB_SHELLCODE_LST}"
         "${PEB_SHELLCODE_HEADER}")
 
-add_executable(bfc ${SOURCES}
+set(BFC_TARGET_SOURCES
+        ${SOURCES}
         src/frontend.h
         src/frontend.cpp
         src/main.cpp
@@ -55,11 +57,40 @@ add_executable(bfc ${SOURCES}
         src/backend_peb.cpp
         src/backend_peb.h)
 
-add_dependencies(bfc generate_peb_shellcode)
-target_include_directories(bfc PRIVATE "${GENERATED_DIR}")
+function(configure_bfc_target target_name)
+    set(options TENLINE_COMPETITION)
+    set(oneValueArgs OUTPUT_NAME)
+    cmake_parse_arguments(BFC_TARGET "${options}" "${oneValueArgs}" "" ${ARGN})
 
-if(MSVC)
-    target_compile_options(bfc PRIVATE /W4)
-else()
-    target_compile_options(bfc PRIVATE -Wall -Wextra)
+    add_executable(${target_name} ${BFC_TARGET_SOURCES})
+    add_dependencies(${target_name} generate_peb_shellcode)
+    target_include_directories(${target_name} PRIVATE "${GENERATED_DIR}")
+
+    if(BFC_TARGET_OUTPUT_NAME)
+        set_target_properties(${target_name} PROPERTIES OUTPUT_NAME "${BFC_TARGET_OUTPUT_NAME}")
+    endif()
+
+    if(BFC_TARGET_TENLINE_COMPETITION)
+        target_compile_definitions(${target_name} PRIVATE BFC_TENLINE_COMPETITION=1)
+    endif()
+
+    if(MSVC)
+        target_compile_options(${target_name} PRIVATE /W4)
+    else()
+        target_compile_options(${target_name} PRIVATE -Wall -Wextra)
+    endif()
+
+    if(BFC_TARGET_TENLINE_COMPETITION)
+        add_custom_command(TARGET ${target_name} POST_BUILD
+                COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "$<TARGET_FILE:${target_name}>"
+                "${CMAKE_CURRENT_SOURCE_DIR}/bf-compiler.exe"
+                COMMENT "Copying competition compiler to project root")
+    endif()
+endfunction()
+
+configure_bfc_target(bfc OUTPUT_NAME bfc)
+
+if(BFC_BUILD_TENLINE_COMPETITION)
+    configure_bfc_target(bf_competition OUTPUT_NAME "bf-compiler" TENLINE_COMPETITION)
 endif()

@@ -15,8 +15,19 @@
 
 enum class CompileMode {
     PE,
-    PEB
+    PEB,
+    PEDBG
 };
+
+#ifdef BFC_TENLINE_COMPETITION
+constexpr bool kDefaultOptimizationEnabled = true;
+constexpr CompileMode kDefaultCompileMode = CompileMode::PE;
+constexpr const char* kDefaultBuildProfileName = "Ten-Line Competition";
+#else
+constexpr bool kDefaultOptimizationEnabled = false;
+constexpr CompileMode kDefaultCompileMode = CompileMode::PEB;
+constexpr const char* kDefaultBuildProfileName = "Standard";
+#endif
 
 std::string normalizeModeName(std::string mode) {
     std::transform(mode.begin(), mode.end(), mode.begin(), [](unsigned char ch) {
@@ -37,21 +48,38 @@ bool parseCompileMode(const std::string& rawMode, CompileMode& compileMode) {
         return true;
     }
 
+    if (mode == "pedbg" || mode == "pe-debug" || mode == "pe_debug") {
+        compileMode = CompileMode::PEDBG;
+        return true;
+    }
+
     return false;
 }
 
 const char* compileModeName(CompileMode compileMode) {
-    return compileMode == CompileMode::PE ? "PE" : "PEB";
+    switch (compileMode) {
+        case CompileMode::PE:
+            return "PE";
+        case CompileMode::PEB:
+            return "PEB";
+        case CompileMode::PEDBG:
+            return "PE-DBG";
+        default:
+            return "UNKNOWN";
+    }
 }
 
 void printHelp(const char* progName) {
     std::cout << "lamaper's Brainfuck Native Compiler (for Windows x86)\n"
+              << "Build Profile: " << kDefaultBuildProfileName << "\n"
               << "Usage: " << progName << " <source.bf> [options]\n\n"
               << "Options:\n"
               << "  -o <file>     Specify output executable name (default: default.exe)\n"
-              << "  -O2           Enable instruction folding and loop optimizations\n"
-              << "  -c <mode>     Choose compile mode: pe or peb (default: peb)\n"
-              << "  --config <mode> Also accepts -c=pe, --config=peb\n"
+              << "  -O2           Enable instruction folding and loop optimizations"
+              << (kDefaultOptimizationEnabled ? " (default: on)\n" : "\n")
+              << "  -c <mode>     Choose compile mode: pe, peb or pedbg (default: "
+              << normalizeModeName(compileModeName(kDefaultCompileMode)) << ")\n"
+              << "  --config <mode> Also accepts -c=pe, --config=peb, --config=pedbg\n"
               << "  -s, --shell   Run a BrainFuck Shell\n"
               << "  -h, --help    Show this help message\n";
 }
@@ -64,8 +92,8 @@ int main(int argc, char* argv[]) {
 
     std::string inputFile = "";
     std::string outputFile = "default.exe";
-    bool enableOptimization = false;
-    CompileMode compileMode = CompileMode::PEB;
+    bool enableOptimization = kDefaultOptimizationEnabled;
+    CompileMode compileMode = kDefaultCompileMode;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -87,12 +115,12 @@ int main(int argc, char* argv[]) {
             enableOptimization = true;
         } else if (arg == "-c" || arg == "--config") {
             if (i + 1 >= argc) {
-                std::cerr << "Error: '" << arg << "' option requires a mode: pe or peb." << std::endl;
+                std::cerr << "Error: '" << arg << "' option requires a mode: pe, peb or pedbg." << std::endl;
                 return 1;
             }
 
             if (!parseCompileMode(argv[++i], compileMode)) {
-                std::cerr << "Error: Unsupported compile mode '" << argv[i] << "'. Use 'pe' or 'peb'." << std::endl;
+                std::cerr << "Error: Unsupported compile mode '" << argv[i] << "'. Use 'pe', 'peb' or 'pedbg'." << std::endl;
                 return 1;
             }
         } else if (arg.rfind("-c=", 0) == 0 || arg.rfind("--config=", 0) == 0) {
@@ -100,12 +128,12 @@ int main(int argc, char* argv[]) {
             const std::string modeValue = separator == std::string::npos ? "" : arg.substr(separator + 1);
 
             if (modeValue.empty()) {
-                std::cerr << "Error: '" << arg << "' option requires a mode: pe or peb." << std::endl;
+                std::cerr << "Error: '" << arg << "' option requires a mode: pe, peb or pedbg." << std::endl;
                 return 1;
             }
 
             if (!parseCompileMode(modeValue, compileMode)) {
-                std::cerr << "Error: Unsupported compile mode '" << modeValue << "'. Use 'pe' or 'peb'." << std::endl;
+                std::cerr << "Error: Unsupported compile mode '" << modeValue << "'. Use 'pe', 'peb' or 'pedbg'." << std::endl;
                 return 1;
             }
         } else if (inputFile.empty() && arg[0] != '-') {
@@ -149,6 +177,8 @@ int main(int argc, char* argv[]) {
         std::cout << "[3/3] Generating native Windows Executable (" << compileModeName(compileMode) << ")..." << std::endl;
         if (compileMode == CompileMode::PE) {
             BackendPE::generateExe(ir, outputFile);
+        } else if (compileMode == CompileMode::PEDBG) {
+            BackendPE::generateDebugExe(ir, outputFile);
         } else {
             BackendPEB::generateExe(ir, outputFile);
         }
